@@ -9,7 +9,7 @@
 
   const MAX_ROWS = 500;
   const STORAGE_KEY = 'yir_analyst_gemini_key';
-  const API_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+  const API_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent';
 
   // Application State
   const state = {
