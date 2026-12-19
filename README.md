@@ -1,28 +1,37 @@
 # Year-in-Review Analyst (PromptWars 2026)
 
-A lightweight, zero-bloat static web application that turns messy journal notes, project logs, or CSV exports into an honest, evidence-grounded reflection, interactive Q&A, realistic next-year plan, and privacy-safe shareable story.
+A lightweight, zero-build static web application that turns messy journal notes, project logs, or CSV exports into an honest, evidence-grounded reflection, live interactive Q&A, realistic next-year plan, and privacy-safe shareable story—powered by **live Gemini 3.1 Flash Lite**.
 
 ## Problem Solved
 Raw year-end notes, incident logs, and retros are hard to synthesize without bias or fluff. **Year-in-Review Analyst** surfaces patterns, turning points, wins, drainers, and blind spots—tying every insight to exact evidence quotes and plainly flagging when evidence is thin.
 
 ## Key Features
-- **Flexible Input:** Paste raw text or upload `.csv` / `.txt` files directly in the browser via `FileReader`.
-- **One-Click Sample Data:** Instant messy real-world dataset (slang, typos, urgent incidents vs. routine days) for live demoing.
-- **Evidence-Grounded Dashboard:** Summary KPI strip, Chart.js Monthly Energy & Entry Volume graph, and filterable/sortable insight cards with priority and evidence-strength badges.
-- **Ask & Challenge:** Query your year (e.g., *"Which months drained me most, and why?"*) or challenge any conclusion to attach your own context.
-- **Privacy Controls & Shareable Story:** Toggle any insight as **Private** to automatically exclude it from the Shareable Story preview and exports.
-- **Actionable Exports:** One-click **Copy Summary**, **Copy Story**, **Download .TXT**, and **Download .CSV**.
+- **Zero-Key Live AI:** Connects directly to a secure Google Apps Script proxy holding `GEMINI_API_KEY` in server Script Properties (never exposed in the repo or browser). Judges can click **Load Sample Data → Analyze My Year** immediately.
+- **Flexible Input:** Paste raw text or upload `.csv` / `.txt` files directly in the browser via `FileReader` (strictly capped at 500 rows / 1.5 MB).
+- **Evidence-Grounded Dashboard:** Color-coded KPI strip, Chart.js Monthly Energy & Entry Volume graph (with SHA-384 SRI integrity check), and filterable/sortable insight cards with vibrant category pills and evidence-strength badges.
+- **Live Ask & Challenge:** Ask open-ended questions backed by live Gemini 3.1 Flash Lite or challenge any insight to attach your own context.
+- **Privacy Controls & Shareable Story:** Mark any insight as **Private** to automatically exclude it from the Shareable Story preview and exports.
+- **Safe Exports:** One-click **Copy Summary**, **Copy Story**, **Download .TXT**, and **Download .CSV** (with formula-injection neutralization).
 
-## How It Works (Live AI + Instant Demo Mode)
-1. **Live AI Mode:** Click **API Settings**, paste a Gemini API key (`localStorage` only, never hardcoded), and the app calls `gemini-2.5-flash` with strict JSON schema enforcement.
-2. **Instant Demo Mode (Zero-Key Fallback):** With no API key—or if the API times out, fails, or returns malformed JSON—the app seamlessly falls back to a deterministic local parser and rule engine so every workflow works offline during evaluation.
+## Security & Accessibility
+- **No hardcoded secrets:** API key lives only in server Script Properties.
+- **Strict Content-Security-Policy** (`base-uri 'self'`, `form-action 'self'`, `object-src 'none'`), `strict-origin-when-cross-origin` referrer policy, and Chart.js SHA-384 SRI integrity hash.
+- **Output escaping & sanitization:** Safe DOM creation and `escapeHtml()` against XSS; `sanitizeCsvCell()` against CSV formula injection (`=`, `+`, `-`, `@`, tab, CR).
+- **WCAG / ARIA compliance:** Tablist/tab/tabpanel semantics, `aria-selected`, `aria-pressed`, `aria-live="polite"`, accessible modal dialog with Escape close and focus restoration, and high-contrast Tailwind colors.
 
 ## Edge Cases Handled
-- Empty or whitespace-only inputs with inline notifications (no raw `alert()` popups).
-- Corrupted, empty, wrong-type, or oversized files (>1.5 MB or 500+ CSV rows capped gracefully).
-- Ambiguous/noisy inputs without dates or energy scores (labeled `"Not Specified"` / `"General"`, never hallucinated).
-- Malformed JSON or failed network calls from the LLM (automatic fallback to local engine).
+- Empty, whitespace-only, wrong-type, corrupted, or oversized inputs (>1.5 MB or 500+ rows strictly capped).
+- Sparse or undated entries (labeled `"Not Specified"` / `"General"`, never hallucinated).
+- Network errors, malformed JSON, empty responses, and 30-second timeouts surfaced with honest inline toasts (zero mock fallbacks).
 
-## How to Run / Deploy
-- **Local:** Open `index.html` directly in any modern browser.
-- **GitHub Pages:** Commit `index.html`, `app.js`, and `README.md` to the `main` branch and enable **Settings → Pages → Deploy from branch (`main` / root)**. No build step, Node.js, or backend required.
+## Testing
+Zero external dependencies required (uses built-in `node:test` and `node:assert/strict` on Node 18+):
+
+```bash
+npm run check   # Syntax check app.js
+npm test        # Run unit & mocked-fetch integration tests
+```
+
+## Live Deployment
+- **Live App:** https://beharavamseee-ux.github.io/year-in-review-analyst/
+- **Hosting:** Static GitHub Pages from `main` (no bundler or `node_modules`).

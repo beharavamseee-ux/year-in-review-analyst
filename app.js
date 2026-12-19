@@ -7,9 +7,20 @@
   'use strict';
 
   const MAX_ROWS = 500;
+  const REQUEST_TIMEOUT_MS = 30000;
   const STORAGE_KEY = 'yir_analyst_gemini_key';
   const API_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent';
   const PROXY_ENDPOINT = 'https://script.google.com/macros/s/AKfycbyW94ZVXIGyr5HWqC83c2i0J9lm0OnUvll4m7Q0gqU8OjyrlbuHBRTEblvkqECF6fXItA/exec';
+
+  const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const CSV_HEADER_RE = /^(date|month|timestamp)[,|\t]/i;
+  const DATE_RE = /\b(20\d{2})-(0[1-9]|1[0-2])(?:-(0[1-9]|[12]\d|3[01]))?\b/;
+  const YEAR_MONTH_RE = /\d{4}-\d{2}/;
+  const ENERGY_RE = /energy\s*[:=]\s*(\d{1,2})/i;
+  const FORMULA_RE = /^[=+\-@\t\r]/;
+  const VALID_CATEGORIES = new Set(['Pattern', 'Turning Point', 'Blind Spot', 'Win', 'Drainer']);
+  const VALID_SEVERITIES = new Set(['High', 'Medium', 'Low']);
+  const VALID_EVIDENCE = new Set(['Strong', 'Moderate', 'Thin']);
 
   // Application State
   const state = {
@@ -22,7 +33,7 @@
     challengedIds: new Map(), // insightId -> user note
     apiKey: '',
     chartInstance: null,
-    lastEngine: 'local' // 'gemini' | 'local'
+    lastEngine: 'gemini'
   };
 
   // Realistic, messy sample dataset (slang, typos, urgent vs routine, mixed formats)
@@ -216,13 +227,15 @@
   }
 
   function updateModeBadge() {
-    if (state.apiKey || PROXY_ENDPOINT) {
-      el.modeBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-400/20 text-white border border-emerald-200/50 backdrop-blur-sm';
-      el.modeBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-300"></span> Live Gemini (3.1 Flash Lite)';
-    } else {
-      el.modeBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-500/25 text-white border border-rose-200/60 backdrop-blur-sm';
-      el.modeBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-amber-300"></span> API Key Required';
-    }
+    const isLive = Boolean(state.apiKey || PROXY_ENDPOINT);
+    el.modeBadge.className = isLive
+      ? 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-400/20 text-white border border-emerald-200/50 backdrop-blur-sm'
+      : 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-500/25 text-white border border-rose-200/60 backdrop-blur-sm';
+    el.modeBadge.replaceChildren();
+    const dot = document.createElement('span');
+    dot.className = `w-1.5 h-1.5 rounded-full ${isLive ? 'bg-emerald-300' : 'bg-amber-300'}`;
+    el.modeBadge.appendChild(dot);
+    el.modeBadge.appendChild(document.createTextNode(isLive ? ' Live Gemini (3.1 Flash Lite)' : ' API Key Required'));
   }
 
   function showToast(message, type = 'info') {
@@ -293,15 +306,28 @@
     e.target.value = '';
   }
 
-  // --- Robust Input Parser (CSV, Pipe-Separated, or Freeform Notes) ---
+  /**
+   * Parse CSV, pipe-separated, or freeform year-in-review notes.
+   * Strictly caps output at MAX_ROWS (500) data entries and never invents missing dates.
+   * @param {string} raw
+   * @returns {Array<{id:number, date:string, month:string, energy:number|null, tag:string, note:string}>}
+   */
   function parseRawInput(raw) {
-    const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, MAX_ROWS + 1);
+    if (!raw || typeof raw !== 'string') return [];
+    const lines = raw.split(/\r?\n/);
     const entries = [];
-    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    let isFirstNonEmpty = true;
 
-    lines.forEach((line, idx) => {
-      // Skip obvious CSV header row
-      if (idx === 0 && /^(date|month|timestamp)[,|\t]/i.test(line)) return;
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i].trim();
+      if (!line) continue;
+
+      if (isFirstNonEmpty) {
+        isFirstNonEmpty = false;
+        if (CSV_HEADER_RE.test(line)) continue;
+      }
+
+      if (entries.length >= MAX_ROWS) break;
 
       let dateStr = 'Not Specified';
       let monthKey = 'Not Specified';
@@ -309,27 +335,25 @@
       let tag = 'General';
       let note = line;
 
-      // Try YYYY-MM-DD extraction anywhere on line
-      const dateMatch = line.match(/\b(20\d{2})-(0[1-9]|1[0-2])(?:-(0[1-9]|[12]\d|3[01]))?\b/);
+      const dateMatch = line.match(DATE_RE);
       if (dateMatch) {
         dateStr = dateMatch[0];
         const mIdx = parseInt(dateMatch[2], 10) - 1;
-        monthKey = monthNames[mIdx] || 'Not Specified';
+        monthKey = MONTH_NAMES[mIdx] || 'Not Specified';
       }
 
-      // Check pipe or CSV formatting
       if (line.includes('|')) {
         const parts = line.split('|').map((p) => p.trim());
         note = parts[parts.length - 1] || line;
-        parts.forEach((p) => {
-          const eMatch = p.match(/energy\s*[:=]\s*(\d{1,2})/i);
+        for (let j = 0; j < parts.length; j += 1) {
+          const eMatch = parts[j].match(ENERGY_RE);
           if (eMatch) energy = Math.max(1, Math.min(10, parseInt(eMatch[1], 10)));
-        });
+        }
       } else if (line.split(',').length >= 3) {
         const cols = parseCsvLine(line);
-        if (cols[0] && /\d{4}-\d{2}/.test(cols[0])) dateStr = cols[0].trim();
+        if (cols[0] && YEAR_MONTH_RE.test(cols[0])) dateStr = cols[0].trim();
         const maybeNum = Number(cols[1]);
-        if (!Number.isNaN(maybeNum) && maybeNum >= 1 && maybeNum <= 10) {
+        if (cols[1] !== '' && !Number.isNaN(maybeNum) && maybeNum >= 1 && maybeNum <= 10) {
           energy = maybeNum;
           tag = (cols[2] || 'General').trim() || 'General';
           note = cols.slice(3).join(', ').trim() || cols[2] || line;
@@ -339,27 +363,38 @@
       }
 
       entries.push({
-        id: idx + 1,
+        id: entries.length + 1,
         date: dateStr,
         month: monthKey,
         energy,
         tag,
         note
       });
-    });
+    }
 
     return entries;
   }
 
+  /** Parse a single CSV line respecting RFC 4180 quoted commas and doubled-quote escapes. */
   function parseCsvLine(line) {
     const out = [];
     let cur = '';
     let inQuotes = false;
-    for (let i = 0; i < line.length; i++) {
+    for (let i = 0; i < line.length; i += 1) {
       const ch = line[i];
-      if (ch === '"') inQuotes = !inQuotes;
-      else if (ch === ',' && !inQuotes) { out.push(cur); cur = ''; }
-      else cur += ch;
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          cur += '"';
+          i += 1;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === ',' && !inQuotes) {
+        out.push(cur);
+        cur = '';
+      } else {
+        cur += ch;
+      }
     }
     out.push(cur);
     return out;
@@ -455,9 +490,9 @@ ${compact}`;
     return {
       insights: parsed.insights.map((item, idx) => ({
         id: item.id || `g_${idx + 1}`,
-        category: ['Pattern', 'Turning Point', 'Blind Spot', 'Win', 'Drainer'].includes(item.category) ? item.category : 'Pattern',
-        severity: ['High', 'Medium', 'Low'].includes(item.severity) ? item.severity : 'Medium',
-        evidenceStrength: ['Strong', 'Moderate', 'Thin'].includes(item.evidenceStrength) ? item.evidenceStrength : 'Moderate',
+        category: VALID_CATEGORIES.has(item.category) ? item.category : 'Pattern',
+        severity: VALID_SEVERITIES.has(item.severity) ? item.severity : 'Medium',
+        evidenceStrength: VALID_EVIDENCE.has(item.evidenceStrength) ? item.evidenceStrength : 'Moderate',
         title: String(item.title || 'Untitled Insight'),
         summary: String(item.summary || 'No summary provided.'),
         evidence: Array.isArray(item.evidence) ? item.evidence.slice(0, 3).map(String) : ['Not Specified'],
@@ -473,9 +508,15 @@ ${compact}`;
     };
   }
 
+  /**
+   * Call Gemini 3.1 Flash Lite via the Apps Script server proxy (default)
+   * or directly via x-goog-api-key when a custom key is stored locally.
+   * @param {string} prompt
+   * @returns {Promise<string>}
+   */
   async function callGeminiRaw(prompt) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30000);
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     const payload = JSON.stringify({
       contents: [{ parts: [{ text: prompt }] }],
       generationConfig: {
@@ -739,31 +780,51 @@ ${compact}`;
       });
     });
 
-    lucide.createIcons();
+    if (typeof lucide !== 'undefined') {
+      lucide.createIcons({ root: el.insightsGrid });
+    }
   }
 
   function renderPlan() {
-    el.planList.innerHTML = state.plan.map((p, idx) => `
-      <div class="flex gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200">
-        <div class="shrink-0 w-16 h-8 rounded-lg bg-brand-600 text-white text-xs font-bold flex items-center justify-center">
-          ${escapeHtml(p.timeframe || `Step ${idx + 1}`)}
-        </div>
-        <div>
-          <p class="text-sm font-semibold text-slate-900">${escapeHtml(p.action)}</p>
-          <p class="text-xs text-slate-600 mt-1">Why: ${escapeHtml(p.reason)}</p>
-        </div>
-      </div>
-    `).join('');
+    el.planList.replaceChildren();
+    const fragment = document.createDocumentFragment();
+    state.plan.forEach((p, idx) => {
+      const row = document.createElement('div');
+      row.className = 'flex gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200';
+
+      const badge = document.createElement('div');
+      badge.className = 'shrink-0 w-16 h-8 rounded-lg bg-brand-600 text-white text-xs font-bold flex items-center justify-center';
+      badge.textContent = p.timeframe || `Step ${idx + 1}`;
+
+      const body = document.createElement('div');
+      const action = document.createElement('p');
+      action.className = 'text-sm font-semibold text-slate-900';
+      action.textContent = p.action;
+      const reason = document.createElement('p');
+      reason.className = 'text-xs text-slate-600 mt-1';
+      reason.textContent = `Why: ${p.reason}`;
+
+      body.append(action, reason);
+      row.append(badge, body);
+      fragment.appendChild(row);
+    });
+    el.planList.appendChild(fragment);
   }
 
   function renderStory() {
     el.storyPreview.textContent = buildShareableStory();
   }
 
+  /** Build a privacy-filtered shareable story omitting all insights in state.privateIds. */
   function buildShareableStory() {
-    const publicInsights = state.insights.filter((i) => !state.privateIds.has(i.id));
-    const wins = publicInsights.filter((i) => i.category === 'Win' || i.category === 'Turning Point');
-    const lessons = publicInsights.filter((i) => i.category !== 'Win' && i.category !== 'Turning Point');
+    const wins = [];
+    const lessons = [];
+    for (let i = 0; i < state.insights.length; i += 1) {
+      const item = state.insights[i];
+      if (state.privateIds.has(item.id)) continue;
+      if (item.category === 'Win' || item.category === 'Turning Point') wins.push(item);
+      else lessons.push(item);
+    }
     const lines = [
       'MY YEAR IN REVIEW — HONEST HIGHLIGHTS',
       '------------------------------------',
@@ -826,17 +887,25 @@ ${compact}`;
   }
 
   function renderChatLog() {
+    el.chatLog.replaceChildren();
     if (state.chatHistory.length === 0) {
-      el.chatLog.innerHTML = '<p class="text-xs text-slate-400 italic py-2">No questions asked yet. Click a prompt above or ask anything about your year.</p>';
+      const empty = document.createElement('p');
+      empty.className = 'text-xs text-slate-400 italic py-2';
+      empty.textContent = 'No questions asked yet. Click a prompt above or ask anything about your year.';
+      el.chatLog.appendChild(empty);
       return;
     }
-    el.chatLog.innerHTML = state.chatHistory.map((m) => `
-      <div class="flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}">
-        <div class="max-w-[85%] rounded-2xl px-4 py-2.5 text-sm ${m.role === 'user' ? 'bg-brand-600 text-white' : 'bg-slate-100 text-slate-800 border border-slate-200'}">
-          ${escapeHtml(m.text)}
-        </div>
-      </div>
-    `).join('');
+    const fragment = document.createDocumentFragment();
+    state.chatHistory.forEach((m) => {
+      const wrap = document.createElement('div');
+      wrap.className = `flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`;
+      const bubble = document.createElement('div');
+      bubble.className = `max-w-[85%] rounded-2xl px-4 py-2.5 text-sm ${m.role === 'user' ? 'bg-brand-600 text-white' : 'bg-slate-100 text-slate-800 border border-slate-200'}`;
+      bubble.textContent = m.text;
+      wrap.appendChild(bubble);
+      fragment.appendChild(wrap);
+    });
+    el.chatLog.appendChild(fragment);
     el.chatLog.scrollTop = el.chatLog.scrollHeight;
   }
 
@@ -873,7 +942,7 @@ ${compact}`;
   /** Neutralize spreadsheet formula injection prefixes (=, +, -, @, tab, CR). */
   function sanitizeCsvCell(value) {
     const str = String(value ?? '');
-    const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+    const safe = FORMULA_RE.test(str) ? `'${str}` : str;
     return `"${safe.replace(/"/g, '""')}"`;
   }
 
@@ -925,13 +994,18 @@ ${compact}`;
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
       MAX_ROWS,
+      API_ENDPOINT,
+      PROXY_ENDPOINT,
       SAMPLE_DATA,
       state,
       parseRawInput,
       parseCsvLine,
       safeParseJson,
       computeMonthlyStats,
+      runGeminiAnalysis,
+      callGeminiRaw,
       buildShareableStory,
+      buildPlainReport,
       sanitizeCsvCell,
       buildCsvReport,
       escapeHtml
