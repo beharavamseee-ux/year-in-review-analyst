@@ -457,7 +457,7 @@ ${compact}`;
 
   async function callGeminiRaw(prompt) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 14000);
+    const timer = setTimeout(() => controller.abort(), 45000);
     try {
       const res = await fetch(`${API_ENDPOINT}?key=${encodeURIComponent(state.apiKey)}`, {
         method: 'POST',
