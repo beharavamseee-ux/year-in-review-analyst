@@ -9,7 +9,7 @@
 
   const MAX_ROWS = 500;
   const STORAGE_KEY = 'yir_analyst_gemini_key';
-  const API_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent';
+  const API_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
 
   // Application State
   const state = {
@@ -209,7 +209,7 @@
   function updateModeBadge() {
     if (state.apiKey) {
       el.modeBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-800 border border-emerald-200';
-      el.modeBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Live Gemini (gemini-4-hydrogen)';
+      el.modeBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Live Gemini 2.5 Flash';
     } else {
       el.modeBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200';
       el.modeBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> Demo Mode (Local Engine)';
