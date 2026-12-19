@@ -96,7 +96,7 @@
   // --- Initialization ---
   function init() {
     try {
-      state.apiKey = localStorage.getItem(STORAGE_KEY) || '';
+      state.apiKey = (localStorage.getItem(STORAGE_KEY) || '').trim();
     } catch {
       state.apiKey = '';
     }
@@ -195,7 +195,7 @@
   function updateModeBadge() {
     if (state.apiKey) {
       el.modeBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-800 border border-emerald-200';
-      el.modeBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Live Gemini 2.5 Flash';
+      el.modeBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Live Gemini (gemini-4-hydrogen)';
     } else {
       el.modeBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200';
       el.modeBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> Demo Mode (Local Engine)';
@@ -903,7 +903,8 @@ ${compact}`;
         const raw = await callGeminiRaw(`Answer strictly using these year-in-review entries. If evidence is thin, say so plainly. Return JSON {"answer": "..."}.\n\nQuestion: ${question}\n\nEntries:\n${ctx}`);
         const parsed = safeParseJson(raw);
         reply = parsed?.answer || buildLocalAnswer(question);
-      } catch {
+      } catch (err) {
+        showToast(`Gemini Q&A failed (${err?.message || 'network error'}). Using local fallback.`, 'error');
         reply = buildLocalAnswer(question);
       }
     } else {
