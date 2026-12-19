@@ -9,6 +9,7 @@
   const MAX_ROWS = 500;
   const STORAGE_KEY = 'yir_analyst_gemini_key';
   const API_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent';
+  const PROXY_ENDPOINT = 'https://script.google.com/macros/s/AKfycbyW94ZVXIGyr5HWqC83c2i0J9lm0OnUvll4m7Q0gqU8OjyrlbuHBRTEblvkqECF6fXItA/exec';
 
   // Application State
   const state = {
@@ -206,7 +207,7 @@
   }
 
   function requireApiKey() {
-    if (state.apiKey) return true;
+    if (state.apiKey || PROXY_ENDPOINT) return true;
     el.apiKeyInput.value = '';
     el.settingsModal.classList.remove('hidden');
     el.apiKeyInput.focus();
@@ -215,7 +216,7 @@
   }
 
   function updateModeBadge() {
-    if (state.apiKey) {
+    if (state.apiKey || PROXY_ENDPOINT) {
       el.modeBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-400/20 text-white border border-emerald-200/50 backdrop-blur-sm';
       el.modeBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-300"></span> Live Gemini (3.1 Flash Lite)';
     } else {
@@ -475,24 +476,29 @@ ${compact}`;
   async function callGeminiRaw(prompt) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 30000);
+    const payload = JSON.stringify({
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: {
+        temperature: 0.3,
+        responseMimeType: 'application/json'
+      }
+    });
+    const useCustomKey = Boolean(state.apiKey);
+    const targetUrl = useCustomKey ? API_ENDPOINT : PROXY_ENDPOINT;
+    const headers = useCustomKey
+      ? { 'Content-Type': 'application/json', 'x-goog-api-key': state.apiKey }
+      : { 'Content-Type': 'text/plain' };
+
     try {
-      const res = await fetch(API_ENDPOINT, {
+      const res = await fetch(targetUrl, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': state.apiKey
-        },
+        headers,
         signal: controller.signal,
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.3,
-            responseMimeType: 'application/json'
-          }
-        })
+        body: payload
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      if (data?.error?.message) throw new Error(data.error.message);
       const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
       if (!text) throw new Error('Empty AI response');
       return text;
