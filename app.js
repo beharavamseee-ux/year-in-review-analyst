@@ -47,50 +47,51 @@
 2026-11-11,5,finance,Holiday spend creeping up, need tighter cap next yr
 2026-12-04,8,reflection,Overall way calmer than March. Need boundaries before burnout hits`;
 
-  // DOM References
+  // DOM References (guarded for Node.js test environments)
+  const byId = (id) => (typeof document !== 'undefined' ? document.getElementById(id) : null);
   const el = {
-    modeBadge: document.getElementById('modeBadge'),
-    openSettingsBtn: document.getElementById('openSettingsBtn'),
-    closeSettingsBtn: document.getElementById('closeSettingsBtn'),
-    cancelSettingsBtn: document.getElementById('cancelSettingsBtn'),
-    saveKeyBtn: document.getElementById('saveKeyBtn'),
-    removeKeyBtn: document.getElementById('removeKeyBtn'),
-    settingsModal: document.getElementById('settingsModal'),
-    apiKeyInput: document.getElementById('apiKeyInput'),
-    toastBanner: document.getElementById('toastBanner'),
-    toastInner: document.getElementById('toastInner'),
-    toastIcon: document.getElementById('toastIcon'),
-    toastMessage: document.getElementById('toastMessage'),
-    toastClose: document.getElementById('toastClose'),
-    rawInput: document.getElementById('rawInput'),
-    inputMeta: document.getElementById('inputMeta'),
-    loadSampleBtn: document.getElementById('loadSampleBtn'),
-    fileInput: document.getElementById('fileInput'),
-    clearInputBtn: document.getElementById('clearInputBtn'),
-    analyzeBtn: document.getElementById('analyzeBtn'),
-    analyzeBtnText: document.getElementById('analyzeBtnText'),
-    resultsSection: document.getElementById('resultsSection'),
-    kpiEntries: document.getElementById('kpiEntries'),
-    kpiMonthsCovered: document.getElementById('kpiMonthsCovered'),
-    kpiInsights: document.getElementById('kpiInsights'),
-    kpiThinEvidence: document.getElementById('kpiThinEvidence'),
-    kpiPeakMonth: document.getElementById('kpiPeakMonth'),
-    kpiDrainMonth: document.getElementById('kpiDrainMonth'),
-    kpiPrivateCount: document.getElementById('kpiPrivateCount'),
-    evidenceSummaryBadge: document.getElementById('evidenceSummaryBadge'),
-    filterCategory: document.getElementById('filterCategory'),
-    sortInsights: document.getElementById('sortInsights'),
-    filteredCountText: document.getElementById('filteredCountText'),
-    insightsGrid: document.getElementById('insightsGrid'),
-    chatLog: document.getElementById('chatLog'),
-    qaForm: document.getElementById('qaForm'),
-    qaInput: document.getElementById('qaInput'),
-    planList: document.getElementById('planList'),
-    storyPreview: document.getElementById('storyPreview'),
-    copySummaryBtn: document.getElementById('copySummaryBtn'),
-    copyStoryBtn: document.getElementById('copyStoryBtn'),
-    downloadTxtBtn: document.getElementById('downloadTxtBtn'),
-    downloadCsvBtn: document.getElementById('downloadCsvBtn')
+    modeBadge: byId('modeBadge'),
+    openSettingsBtn: byId('openSettingsBtn'),
+    closeSettingsBtn: byId('closeSettingsBtn'),
+    cancelSettingsBtn: byId('cancelSettingsBtn'),
+    saveKeyBtn: byId('saveKeyBtn'),
+    removeKeyBtn: byId('removeKeyBtn'),
+    settingsModal: byId('settingsModal'),
+    apiKeyInput: byId('apiKeyInput'),
+    toastBanner: byId('toastBanner'),
+    toastInner: byId('toastInner'),
+    toastIcon: byId('toastIcon'),
+    toastMessage: byId('toastMessage'),
+    toastClose: byId('toastClose'),
+    rawInput: byId('rawInput'),
+    inputMeta: byId('inputMeta'),
+    loadSampleBtn: byId('loadSampleBtn'),
+    fileInput: byId('fileInput'),
+    clearInputBtn: byId('clearInputBtn'),
+    analyzeBtn: byId('analyzeBtn'),
+    analyzeBtnText: byId('analyzeBtnText'),
+    resultsSection: byId('resultsSection'),
+    kpiEntries: byId('kpiEntries'),
+    kpiMonthsCovered: byId('kpiMonthsCovered'),
+    kpiInsights: byId('kpiInsights'),
+    kpiThinEvidence: byId('kpiThinEvidence'),
+    kpiPeakMonth: byId('kpiPeakMonth'),
+    kpiDrainMonth: byId('kpiDrainMonth'),
+    kpiPrivateCount: byId('kpiPrivateCount'),
+    evidenceSummaryBadge: byId('evidenceSummaryBadge'),
+    filterCategory: byId('filterCategory'),
+    sortInsights: byId('sortInsights'),
+    filteredCountText: byId('filteredCountText'),
+    insightsGrid: byId('insightsGrid'),
+    chatLog: byId('chatLog'),
+    qaForm: byId('qaForm'),
+    qaInput: byId('qaInput'),
+    planList: byId('planList'),
+    storyPreview: byId('storyPreview'),
+    copySummaryBtn: byId('copySummaryBtn'),
+    copyStoryBtn: byId('copyStoryBtn'),
+    downloadTxtBtn: byId('downloadTxtBtn'),
+    downloadCsvBtn: byId('downloadCsvBtn')
   };
 
   // --- Initialization ---
@@ -111,12 +112,21 @@
     el.openSettingsBtn.addEventListener('click', () => {
       el.apiKeyInput.value = state.apiKey;
       el.settingsModal.classList.remove('hidden');
+      el.apiKeyInput.focus();
     });
-    const closeModal = () => el.settingsModal.classList.add('hidden');
+    const closeModal = () => {
+      if (!el.settingsModal.classList.contains('hidden')) {
+        el.settingsModal.classList.add('hidden');
+        el.openSettingsBtn.focus();
+      }
+    };
     el.closeSettingsBtn.addEventListener('click', closeModal);
     el.cancelSettingsBtn.addEventListener('click', closeModal);
     el.settingsModal.addEventListener('click', (e) => {
       if (e.target === el.settingsModal) closeModal();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeModal();
     });
     el.saveKeyBtn.addEventListener('click', () => {
       state.apiKey = el.apiKeyInput.value.trim();
@@ -142,8 +152,12 @@
     // Toast dismiss
     el.toastClose.addEventListener('click', () => el.toastBanner.classList.add('hidden'));
 
-    // Input controls
-    el.rawInput.addEventListener('input', updateInputMeta);
+    // Input controls (debounced line-count meta updates for large pastes)
+    let inputTimer = null;
+    el.rawInput.addEventListener('input', () => {
+      clearTimeout(inputTimer);
+      inputTimer = setTimeout(updateInputMeta, 100);
+    });
     el.loadSampleBtn.addEventListener('click', () => {
       el.rawInput.value = SAMPLE_DATA;
       updateInputMeta();
@@ -459,9 +473,12 @@ ${compact}`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 45000);
     try {
-      const res = await fetch(`${API_ENDPOINT}?key=${encodeURIComponent(state.apiKey)}`, {
+      const res = await fetch(API_ENDPOINT, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': state.apiKey
+        },
         signal: controller.signal,
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
@@ -774,6 +791,7 @@ ${compact}`;
       return;
     }
 
+    const fragment = document.createDocumentFragment();
     list.forEach((item) => {
       const isPrivate = state.privateIds.has(item.id);
       const challengeNote = state.challengedIds.get(item.id);
@@ -809,7 +827,7 @@ ${compact}`;
           </div>
         </div>
         <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
-          <button data-privacy="${escapeHtml(item.id)}" type="button" class="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg border transition-colors ${isPrivate ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'}">
+          <button data-privacy="${escapeHtml(item.id)}" type="button" aria-pressed="${isPrivate ? 'true' : 'false'}" class="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg border transition-colors ${isPrivate ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'}">
             <i data-lucide="${isPrivate ? 'eye' : 'eye-off'}" class="w-3.5 h-3.5"></i>
             ${isPrivate ? 'Show in Story' : 'Mark Private'}
           </button>
@@ -819,8 +837,9 @@ ${compact}`;
           </button>
         </div>
       `;
-      el.insightsGrid.appendChild(card);
+      fragment.appendChild(card);
     });
+    el.insightsGrid.appendChild(fragment);
 
     el.insightsGrid.querySelectorAll('[data-privacy]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -967,6 +986,7 @@ ${compact}`;
   function switchTab(name) {
     document.querySelectorAll('.tab-btn').forEach((btn) => {
       const active = btn.dataset.tab === name;
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
       btn.className = active
         ? 'tab-btn px-3.5 py-2 rounded-lg text-sm font-semibold bg-brand-600 text-white transition-colors'
         : 'tab-btn px-3.5 py-2 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-200/70 transition-colors';
@@ -992,14 +1012,20 @@ ${compact}`;
     ].join('\n');
   }
 
+  /** Neutralize spreadsheet formula injection prefixes (=, +, -, @, tab, CR). */
+  function sanitizeCsvCell(value) {
+    const str = String(value ?? '');
+    const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+
   function buildCsvReport() {
     const headers = ['Category', 'Severity', 'EvidenceStrength', 'Month', 'Private', 'Title', 'Summary', 'Evidence'];
-    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const rows = state.insights.map((i) => [
       i.category, i.severity, i.evidenceStrength, i.month,
       state.privateIds.has(i.id) ? 'Yes' : 'No',
       i.title, i.summary, i.evidence.join(' | ')
-    ].map(esc).join(','));
+    ].map(sanitizeCsvCell).join(','));
     return [headers.join(','), ...rows].join('\n');
   }
 
@@ -1034,5 +1060,26 @@ ${compact}`;
       .replace(/'/g, '&#39;');
   }
 
-  document.addEventListener('DOMContentLoaded', init);
+  if (typeof document !== 'undefined') {
+    document.addEventListener('DOMContentLoaded', init);
+  }
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+      MAX_ROWS,
+      SAMPLE_DATA,
+      state,
+      parseRawInput,
+      parseCsvLine,
+      safeParseJson,
+      computeMonthlyStats,
+      runLocalAnalysis,
+      buildDefaultPlan,
+      buildShareableStory,
+      buildLocalAnswer,
+      sanitizeCsvCell,
+      buildCsvReport,
+      escapeHtml
+    };
+  }
 })();
