@@ -4,8 +4,9 @@
   "private": true,
   "description": "Zero-build, evidence-grounded Year-in-Review Analyst powered by live Gemini 3.1 Flash Lite.",
   "scripts": {
-    "check": "node --check app.js",
-    "test": "node --test app.test.mjs"
+    "check": "node --check app.js && node --check tailwind-config.js",
+    "test": "node --test app.test.mjs",
+    "test:coverage": "node --test --experimental-test-coverage app.test.mjs"
   },
   "engines": {
     "node": ">=18"

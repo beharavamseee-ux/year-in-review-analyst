@@ -1,9 +1,13 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const core = require('./app.js');
+
+const ROOT = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
 
 function resetState() {
   core.state.entries = [];
@@ -24,6 +28,33 @@ function mockFetchOnce(impl) {
     globalThis.fetch = original;
   };
 }
+
+// --- Static Security, CSP & Accessibility Compliance ---
+
+test('static audit: zero innerHTML usage and zero hardcoded API keys in app code', () => {
+  const appJs = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const twConfig = fs.readFileSync(path.join(ROOT, 'tailwind-config.js'), 'utf8');
+
+  assert.equal(/\.innerHTML\b/.test(appJs), false, 'app.js must not use innerHTML');
+  assert.equal(/AIza[0-9A-Za-z_-]{10,}/.test(appJs + indexHtml + twConfig), false, 'No hardcoded Gemini API keys allowed');
+});
+
+test('static audit: strict CSP with no script-src unsafe-inline and pinned SRI hashes on libraries', () => {
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const cspMatch = indexHtml.match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/i);
+  assert.ok(cspMatch, 'CSP meta tag must exist');
+  const scriptSrc = cspMatch[1].match(/script-src\s+([^;]+)/i)?.[1] || '';
+  assert.equal(scriptSrc.includes('unsafe-inline'), false, 'script-src must not permit unsafe-inline');
+  assert.match(indexHtml, /chart\.js@4\.4\.1\/dist\/chart\.umd\.min\.js"[^>]*integrity="sha384-/);
+  assert.match(indexHtml, /lucide@0\.468\.0\/dist\/umd\/lucide\.min\.js"[^>]*integrity="sha384-/);
+  const scripts = [...indexHtml.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)];
+  assert.ok(scripts.length >= 4, 'Expected external script tags');
+  for (const [, body] of scripts) {
+    assert.equal(body.trim(), '', 'No inline script bodies allowed');
+  }
+  assert.match(indexHtml, /href="#main-content"/);
+});
 
 // --- Parsing & Edge Cases ---
 
@@ -73,7 +104,7 @@ test('parseRawInput ignores empty CSV energy column instead of coercing to 0', (
   assert.equal(entries[0].energy, null);
 });
 
-test('parseCsvLine handles escaped double quotes and empty trailing columns', () => {
+test('parseCsvLine handles RFC 4180 escaped double quotes and empty trailing columns', () => {
   assert.deepEqual(core.parseCsvLine('"a, ""b""",c,'), ['a, "b"', 'c', '']);
 });
 
