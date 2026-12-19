@@ -1,7 +1,6 @@
 /**
  * Year-in-Review Analyst (PromptWars 2026)
- * Lightweight, zero-backend static app with Gemini 2.5 Flash live integration
- * and a deterministic Instant Demo Mode fallback.
+ * Lightweight, zero-backend static app powered by live Gemini 3.1 Flash Lite.
  */
 
 (() => {
@@ -9,7 +8,7 @@
 
   const MAX_ROWS = 500;
   const STORAGE_KEY = 'yir_analyst_gemini_key';
-  const API_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+  const API_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent';
 
   // Application State
   const state = {
@@ -138,7 +137,7 @@
       }
       updateModeBadge();
       closeModal();
-      showToast(state.apiKey ? 'Gemini API key saved locally.' : 'Switched to Instant Demo Mode (no key).', 'success');
+      showToast(state.apiKey ? 'Gemini API key saved locally.' : 'API key cleared. Enter a key to run live analysis.', state.apiKey ? 'success' : 'warning');
     });
     el.removeKeyBtn.addEventListener('click', () => {
       state.apiKey = '';
@@ -146,7 +145,7 @@
       try { localStorage.removeItem(STORAGE_KEY); } catch {}
       updateModeBadge();
       closeModal();
-      showToast('API key removed. Running in Instant Demo Mode.', 'info');
+      showToast('API key removed. Enter a Gemini API key in Settings to run live analysis.', 'warning');
     });
 
     // Toast dismiss
@@ -206,13 +205,22 @@
     el.downloadCsvBtn.addEventListener('click', () => downloadFile('year-in-review-insights.csv', buildCsvReport(), 'text/csv'));
   }
 
+  function requireApiKey() {
+    if (state.apiKey) return true;
+    el.apiKeyInput.value = '';
+    el.settingsModal.classList.remove('hidden');
+    el.apiKeyInput.focus();
+    showToast('Enter a Gemini API key in Settings to run live analysis.', 'warning');
+    return false;
+  }
+
   function updateModeBadge() {
     if (state.apiKey) {
-      el.modeBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-800 border border-emerald-200';
-      el.modeBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Live Gemini 2.5 Flash';
+      el.modeBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-400/20 text-white border border-emerald-200/50 backdrop-blur-sm';
+      el.modeBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-300"></span> Live Gemini (3.1 Flash Lite)';
     } else {
-      el.modeBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200';
-      el.modeBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> Demo Mode (Local Engine)';
+      el.modeBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-500/25 text-white border border-rose-200/60 backdrop-blur-sm';
+      el.modeBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-amber-300"></span> API Key Required';
     }
   }
 
@@ -356,8 +364,10 @@
     return out;
   }
 
-  // --- Main Analysis Flow ---
+  // --- Main Analysis Flow (Live-Only) ---
   async function handleAnalyze() {
+    if (!requireApiKey()) return;
+
     const raw = el.rawInput.value.trim();
     if (!raw) {
       showToast('Please paste your notes/CSV or click "Load Sample Data" first.', 'warning');
@@ -379,38 +389,31 @@
     el.analyzeBtn.disabled = true;
     el.analyzeBtnText.textContent = 'Analyzing...';
 
-    // Always compute local monthly stats deterministically so chart never hallucinates dates
+    // Always compute monthly stats deterministically so the chart never hallucinates dates
     state.monthlyStats = computeMonthlyStats(entries);
 
-    let result = null;
-    if (state.apiKey) {
-      try {
-        result = await runGeminiAnalysis(entries);
-        state.lastEngine = 'gemini';
-        showToast('Live analysis complete via Gemini 2.5 Flash.', 'success');
-      } catch (err) {
-        showToast(`Gemini API unavailable (${err.message}). Seamlessly fell back to Instant Demo Mode.`, 'warning');
-        result = runLocalAnalysis(entries, state.monthlyStats);
-        state.lastEngine = 'local';
-      }
-    } else {
-      result = runLocalAnalysis(entries, state.monthlyStats);
-      state.lastEngine = 'local';
-      showToast('Analysis complete via Instant Demo Mode (add an API key for live AI).', 'success');
+    try {
+      const result = await runGeminiAnalysis(entries);
+      state.lastEngine = 'gemini';
+      state.insights = result.insights;
+      state.plan = result.plan;
+
+      renderAll();
+      el.resultsSection.classList.remove('hidden');
+      el.resultsSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      showToast('Live analysis complete via Gemini 3.1 Flash Lite.', 'success');
+    } catch (err) {
+      const msg = err?.name === 'AbortError'
+        ? 'Gemini API request timed out after 30 seconds. Please try again.'
+        : `Gemini API failed (${err?.message || 'network error'}). No fallback data was generated.`;
+      showToast(msg, 'error');
+    } finally {
+      el.analyzeBtn.disabled = false;
+      el.analyzeBtnText.textContent = 'Analyze My Year';
     }
-
-    state.insights = result.insights;
-    state.plan = result.plan;
-
-    renderAll();
-    el.resultsSection.classList.remove('hidden');
-    el.resultsSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
-
-    el.analyzeBtn.disabled = false;
-    el.analyzeBtnText.textContent = 'Analyze My Year';
   }
 
-  // --- Gemini 2.5 Flash Structured JSON Call ---
+  // --- Gemini 3.1 Flash Lite Structured JSON Call ---
   async function runGeminiAnalysis(entries) {
     const compact = entries.slice(0, 120).map((e) =>
       `[${e.date} | energy:${e.energy ?? 'Not Specified'} | tag:${e.tag}] ${e.note}`
@@ -465,13 +468,13 @@ ${compact}`;
             action: String(p.action || 'General reflection check-in'),
             reason: String(p.reason || 'Based on parsed year notes.')
           }))
-        : buildDefaultPlan(entries)
+        : []
     };
   }
 
   async function callGeminiRaw(prompt) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 45000);
+    const timer = setTimeout(() => controller.abort(), 30000);
     try {
       const res = await fetch(API_ENDPOINT, {
         method: 'POST',
@@ -531,160 +534,6 @@ ${compact}`;
       });
   }
 
-  function runLocalAnalysis(entries, monthlyStats) {
-    const insights = [];
-    let counter = 1;
-    const add = (obj) => insights.push({ id: `l_${counter++}`, ...obj });
-
-    // Keyword buckets
-    const drainHits = entries.filter((e) =>
-      /outage|incident|burnt|burnout|late night|stressed|wrecked|drain|exhaust|p0|urgent|overwhelm/i.test(e.note) ||
-      (typeof e.energy === 'number' && e.energy <= 4)
-    );
-    const winHits = entries.filter((e) =>
-      /shipped|hyped|win|automated|loved|demoed|cut false|reset|pto|recharged|early/i.test(e.note) ||
-      (typeof e.energy === 'number' && e.energy >= 8)
-    );
-    const blindspotHits = entries.filter((e) =>
-      /scope creep|said yes|stretched|too many meetings|blindspot|creeping up|skipped gym/i.test(e.note)
-    );
-    const turningHits = entries.filter((e) =>
-      /rollback|boundaries|declined|reset|pushed for|finally|detox|course/i.test(e.note)
-    );
-    const financeHits = entries.filter((e) =>
-      /repair|budget|spend|₹|\$|cost|expense|finance/i.test(e.note) || /finance/i.test(e.tag)
-    );
-
-    // Worst vs Best Month from real monthlyStats
-    const withEnergy = monthlyStats.filter((m) => m.avgEnergy !== null);
-    if (withEnergy.length > 0) {
-      const lowest = [...withEnergy].sort((a, b) => a.avgEnergy - b.avgEnergy)[0];
-      const highest = [...withEnergy].sort((a, b) => b.avgEnergy - a.avgEnergy)[0];
-      const lowNotes = entries.filter((e) => e.month === lowest.month).slice(0, 2).map((e) => `${e.date}: "${e.note}"`);
-      const highNotes = entries.filter((e) => e.month === highest.month).slice(0, 2).map((e) => `${e.date}: "${e.note}"`);
-
-      add({
-        category: 'Drainer',
-        severity: lowest.avgEnergy <= 4 ? 'High' : 'Medium',
-        evidenceStrength: lowNotes.length >= 2 ? 'Strong' : 'Thin',
-        title: `${lowest.month} was your lowest-energy month (${lowest.avgEnergy}/10)`,
-        summary: `Average recorded energy dipped to ${lowest.avgEnergy}/10 across ${lowest.count} logged entr${lowest.count === 1 ? 'y' : 'ies'}.` +
-          (lowNotes.length < 2 ? ' Evidence is thin — only one entry covers this month.' : ''),
-        evidence: lowNotes,
-        month: lowest.month
-      });
-
-      if (highest.month !== lowest.month) {
-        add({
-          category: 'Win',
-          severity: 'Medium',
-          evidenceStrength: highNotes.length >= 2 ? 'Strong' : 'Moderate',
-          title: `${highest.month} was your peak energy month (${highest.avgEnergy}/10)`,
-          summary: `Energy peaked at ${highest.avgEnergy}/10 in ${highest.month}. Look closely at the conditions present here so you can deliberately repeat them.`,
-          evidence: highNotes,
-          month: highest.month
-        });
-      }
-    }
-
-    if (drainHits.length > 0) {
-      add({
-        category: 'Pattern',
-        severity: drainHits.length >= 3 ? 'High' : 'Medium',
-        evidenceStrength: drainHits.length >= 3 ? 'Strong' : drainHits.length === 2 ? 'Moderate' : 'Thin',
-        title: 'Reactive crunch & recovery debt cluster together',
-        summary: `${drainHits.length} entr${drainHits.length === 1 ? 'y flags' : 'ies flag'} urgent incidents, late nights, or low energy (≤4/10). When sleep or routines drop, stress compounds quickly.`,
-        evidence: drainHits.slice(0, 3).map((e) => `${e.date}: "${e.note}"`),
-        month: drainHits[0].month
-      });
-    }
-
-    if (turningHits.length > 0) {
-      add({
-        category: 'Turning Point',
-        severity: 'High',
-        evidenceStrength: turningHits.length >= 2 ? 'Strong' : 'Thin',
-        title: 'Shifting from reactive fixes to proactive boundaries',
-        summary: `Evidence suggests a deliberate pivot toward automation, rest, or saying no—each time followed by calmer reflections or higher energy.`,
-        evidence: turningHits.slice(0, 3).map((e) => `${e.date}: "${e.note}"`),
-        month: turningHits[0].month
-      });
-    }
-
-    if (blindspotHits.length > 0) {
-      add({
-        category: 'Blind Spot',
-        severity: 'Medium',
-        evidenceStrength: blindspotHits.length >= 2 ? 'Moderate' : 'Thin',
-        title: 'Saying yes too quickly when capacity feels temporarily high',
-        summary: `Entries show recurring overcommitment (extra projects, scope creep, packed calendars) right after calmer stretches.`,
-        evidence: blindspotHits.slice(0, 3).map((e) => `${e.date}: "${e.note}"`),
-        month: blindspotHits[0].month
-      });
-    }
-
-    if (financeHits.length > 0) {
-      add({
-        category: 'Blind Spot',
-        severity: 'Low',
-        evidenceStrength: financeHits.length >= 2 ? 'Moderate' : 'Thin',
-        title: 'Financial surprises lack a visible buffer note',
-        summary: `Only ${financeHits.length} entr${financeHits.length === 1 ? 'y mentions' : 'ies mention'} money or unexpected costs — evidence is limited, so treat this as a lightweight prompt to review expenses.`,
-        evidence: financeHits.slice(0, 2).map((e) => `${e.date}: "${e.note}"`),
-        month: financeHits[0].month
-      });
-    }
-
-    if (insights.length === 0) {
-      add({
-        category: 'Pattern',
-        severity: 'Low',
-        evidenceStrength: 'Thin',
-        title: 'General log captured — evidence is thin for strong conclusions',
-        summary: `Parsed ${entries.length} entr${entries.length === 1 ? 'y' : 'ies'}, but dates or energy scores were sparse. Adding YYYY-MM-DD dates and 1–10 energy tags will sharpen future insights.`,
-        evidence: entries.slice(0, 2).map((e) => `"${e.note}"`),
-        month: 'Not Specified'
-      });
-    }
-
-    return { insights, plan: buildDefaultPlan(entries) };
-  }
-
-  function buildDefaultPlan(entries) {
-    const hasOutages = entries.some((e) => /outage|incident|urgent|burnout/i.test(e.note));
-    const hasMeetings = entries.some((e) => /meeting|said yes|scope creep|stretched/i.test(e.note));
-    const hasRest = entries.some((e) => /pto|detox|walks|reset|gym/i.test(e.note));
-
-    return [
-      {
-        timeframe: 'Q1',
-        action: hasOutages
-          ? 'Automate top 2 noisy alerts and keep an on-call recovery rule (half-day off after late-night incidents).'
-          : 'Define one measurable "early warning" metric for overload before it becomes a crunch week.',
-        reason: 'Prevents the compounding stress seen during your lowest-energy stretch.'
-      },
-      {
-        timeframe: 'Q2',
-        action: hasMeetings
-          ? 'Institute a "one-in, one-out" rule for extra commitments and block 2 deep-work mornings weekly.'
-          : 'Audit recurring weekly commitments and drop one low-impact obligation.',
-        reason: 'Directly counters capacity blind spots after calm sprints.'
-      },
-      {
-        timeframe: 'Q3',
-        action: hasRest
-          ? 'Pre-book at least one 5+ day offline reset on the calendar before backlog fills the quarter.'
-          : 'Schedule a short digital detox weekend to protect mid-year energy.',
-        reason: 'Replicates the strongest energy rebound captured in your notes.'
-      },
-      {
-        timeframe: 'Ongoing',
-        action: 'Log 1 line per week with Date + Energy (1–10) + 1 honest takeaway.',
-        reason: 'Eliminates thin-evidence blind spots for next year’s review.'
-      }
-    ];
-  }
-
   // --- Rendering ---
   function renderAll() {
     renderKPIs();
@@ -717,12 +566,19 @@ ${compact}`;
     }
 
     el.kpiPrivateCount.textContent = String(state.privateIds.size);
-    el.evidenceSummaryBadge.textContent = state.lastEngine === 'gemini' ? 'Engine: Gemini 2.5 Flash' : 'Engine: Local Demo Parser';
+    el.evidenceSummaryBadge.textContent = 'Engine: Gemini 3.1 Flash Lite (Live)';
+    el.evidenceSummaryBadge.className = 'text-xs font-semibold px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200';
   }
 
   function renderChart() {
     const canvas = document.getElementById('energyChart');
     if (state.chartInstance) state.chartInstance.destroy();
+
+    const ctx = canvas.getContext('2d');
+    const energyGradient = ctx.createLinearGradient(0, 0, 0, 260);
+    energyGradient.addColorStop(0, 'rgba(139, 92, 246, 0.34)');
+    energyGradient.addColorStop(0.55, 'rgba(99, 102, 241, 0.14)');
+    energyGradient.addColorStop(1, 'rgba(99, 102, 241, 0.01)');
 
     const labels = state.monthlyStats.map((m) => m.month);
     const energyData = state.monthlyStats.map((m) => m.avgEnergy);
@@ -737,9 +593,14 @@ ${compact}`;
             type: 'line',
             label: 'Avg Energy (1–10)',
             data: labels.length ? energyData : [0],
-            borderColor: '#4f46e5',
-            backgroundColor: 'rgba(79, 70, 229, 0.12)',
-            borderWidth: 2.5,
+            borderColor: '#6366f1',
+            backgroundColor: energyGradient,
+            pointBackgroundColor: '#8b5cf6',
+            pointBorderColor: '#ffffff',
+            pointBorderWidth: 2,
+            pointRadius: 4.5,
+            pointHoverRadius: 6,
+            borderWidth: 3,
             tension: 0.35,
             fill: true,
             spanGaps: true,
@@ -749,7 +610,9 @@ ${compact}`;
             type: 'bar',
             label: 'Entries Logged',
             data: labels.length ? countData : [state.entries.length],
-            backgroundColor: 'rgba(148, 163, 184, 0.35)',
+            backgroundColor: 'rgba(6, 182, 212, 0.55)',
+            borderColor: '#0891b2',
+            borderWidth: 1,
             borderRadius: 6,
             yAxisID: 'y1'
           }
@@ -795,6 +658,13 @@ ${compact}`;
     list.forEach((item) => {
       const isPrivate = state.privateIds.has(item.id);
       const challengeNote = state.challengedIds.get(item.id);
+      const catColors = {
+        Drainer: 'bg-rose-100 text-rose-800 border-rose-200',
+        Pattern: 'bg-indigo-100 text-indigo-800 border-indigo-200',
+        'Turning Point': 'bg-amber-100 text-amber-900 border-amber-200',
+        Win: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+        'Blind Spot': 'bg-purple-100 text-purple-800 border-purple-200'
+      };
       const sevColors = {
         High: 'bg-rose-50 text-rose-700 border-rose-200',
         Medium: 'bg-amber-50 text-amber-800 border-amber-200',
@@ -807,12 +677,12 @@ ${compact}`;
       };
 
       const card = document.createElement('article');
-      card.className = `bg-white rounded-2xl border p-5 shadow-sm flex flex-col justify-between gap-4 transition-all ${isPrivate ? 'border-slate-300 opacity-80 bg-slate-50' : 'border-slate-200'}`;
+      card.className = `bg-white rounded-2xl border p-5 shadow-sm hover:shadow-md hover:-translate-y-0.5 flex flex-col justify-between gap-4 transition-all duration-200 ${isPrivate ? 'border-slate-300 opacity-80 bg-slate-50' : 'border-slate-200'}`;
       card.innerHTML = `
         <div class="space-y-2.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex flex-wrap items-center gap-1.5">
-              <span class="px-2 py-0.5 rounded-md text-xs font-semibold bg-brand-50 text-brand-700 border border-brand-200">${escapeHtml(item.category)}</span>
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold border ${catColors[item.category] || catColors.Pattern}">${escapeHtml(item.category)}</span>
               <span class="px-2 py-0.5 rounded-md text-xs font-medium border ${sevColors[item.severity] || sevColors.Low}">${escapeHtml(item.severity)} Priority</span>
               <span class="px-2 py-0.5 rounded-md text-xs font-medium border ${evColors[item.evidenceStrength] || evColors.Moderate}">Evidence: ${escapeHtml(item.evidenceStrength)}</span>
             </div>
@@ -910,61 +780,43 @@ ${compact}`;
     return lines.filter((l) => l !== undefined).join('\n').trim();
   }
 
-  // --- Ask & Challenge Q&A ---
+  // --- Ask & Challenge Q&A (Live-Only) ---
   async function handleAskQuestion(question) {
-    state.chatHistory.push({ role: 'user', text: question });
-    renderChatLog();
-
-    let reply = '';
-    if (state.apiKey) {
-      try {
-        const ctx = state.entries.slice(0, 80).map((e) => `[${e.date}|${e.energy ?? '?'}] ${e.note}`).join('\n');
-        const raw = await callGeminiRaw(`Answer strictly using these year-in-review entries. If evidence is thin, say so plainly. Return JSON {"answer": "..."}.\n\nQuestion: ${question}\n\nEntries:\n${ctx}`);
-        const parsed = safeParseJson(raw);
-        reply = parsed?.answer || buildLocalAnswer(question);
-      } catch (err) {
-        showToast(`Gemini Q&A failed (${err?.message || 'network error'}). Using local fallback.`, 'error');
-        reply = buildLocalAnswer(question);
-      }
-    } else {
-      reply = buildLocalAnswer(question);
-    }
-
-    // If user is challenging an insight, save the note to that insight card
+    // Allow local annotation when challenging an insight
     const challengeMatch = question.match(/challenge\s+"([^"]+)"\s*:\s*(.+)/i);
     if (challengeMatch) {
       const target = state.insights.find((i) => i.title.toLowerCase() === challengeMatch[1].toLowerCase());
       if (target) {
+        state.chatHistory.push({ role: 'user', text: question });
         state.challengedIds.set(target.id, challengeMatch[2].trim());
         renderInsights();
-        reply = `Noted — I attached your perspective to "${target.title}" so the conclusion reflects your context. Re-review the card anytime in Insights & Trends.`;
+        state.chatHistory.push({
+          role: 'assistant',
+          text: `Noted — I attached your perspective to "${target.title}" so the conclusion reflects your context. Re-review the card anytime in Insights & Trends.`
+        });
+        renderChatLog();
+        return;
       }
     }
 
-    state.chatHistory.push({ role: 'assistant', text: reply });
+    if (!requireApiKey()) return;
+
+    state.chatHistory.push({ role: 'user', text: question });
     renderChatLog();
-  }
 
-  function buildLocalAnswer(q) {
-    const lower = q.toLowerCase();
-    const withEnergy = state.monthlyStats.filter((m) => m.avgEnergy !== null);
-
-    if (/drain|worst|lowest|burn/.test(lower) && withEnergy.length) {
-      const low = [...withEnergy].sort((a, b) => a.avgEnergy - b.avgEnergy)[0];
-      const quotes = state.entries.filter((e) => e.month === low.month).map((e) => `"${e.note}"`).slice(0, 2);
-      return `${low.month} drained you most (avg ${low.avgEnergy}/10 across ${low.count} entries). Evidence: ${quotes.join(' | ') || 'Not Specified'}.`;
+    try {
+      const ctx = state.entries.slice(0, 80).map((e) => `[${e.date}|${e.energy ?? '?'}] ${e.note}`).join('\n');
+      const raw = await callGeminiRaw(`Answer strictly using these year-in-review entries. If evidence is thin, say so plainly. Return JSON {"answer": "..."}.\n\nQuestion: ${question}\n\nEntries:\n${ctx}`);
+      const parsed = safeParseJson(raw);
+      if (!parsed?.answer) throw new Error('Malformed JSON answer');
+      state.chatHistory.push({ role: 'assistant', text: String(parsed.answer) });
+      renderChatLog();
+    } catch (err) {
+      const msg = err?.name === 'AbortError'
+        ? 'Gemini Q&A timed out after 30 seconds. Please try again.'
+        : `Gemini Q&A failed (${err?.message || 'network error'}). No mock answer was returned.`;
+      showToast(msg, 'error');
     }
-    if (/turning|pivot|change|shift/.test(lower)) {
-      const tp = state.insights.find((i) => i.category === 'Turning Point');
-      return tp ? `Biggest turning point: ${tp.title}. ${tp.summary} Evidence: ${tp.evidence[0]}` : 'No clear turning point stood out strongly; evidence is thin.';
-    }
-    if (/thin|weak|missing|evidence/.test(lower)) {
-      const thin = state.insights.filter((i) => i.evidenceStrength === 'Thin');
-      return thin.length
-        ? `${thin.length} insight(s) have thin evidence: ${thin.map((t) => `"${t.title}"`).join(', ')}. Add more dated entries to verify these.`
-        : 'All current insights are backed by at least 2 entries.';
-    }
-    return `Based on ${state.entries.length} entries, your clearest signal is: ${state.insights[0]?.title || 'General log'}. Add a Gemini API key in Settings for open-ended reasoning, or try asking "Which months drained me most, and why?".`;
   }
 
   function renderChatLog() {
@@ -1073,10 +925,7 @@ ${compact}`;
       parseCsvLine,
       safeParseJson,
       computeMonthlyStats,
-      runLocalAnalysis,
-      buildDefaultPlan,
       buildShareableStory,
-      buildLocalAnswer,
       sanitizeCsvCell,
       buildCsvReport,
       escapeHtml
